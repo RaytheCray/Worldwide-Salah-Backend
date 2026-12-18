@@ -83,7 +83,7 @@ Request:
 
 Pick the Ramadan with `hijri_year`, or with `year` (the first Ramadan that starts in that Gregorian year).
 With neither, the current or next Ramadan is returned. The response includes `hijri_year`, `has_previous`
-and `has_next`. Dates come from `utils/ramadan_dates.py`.
+and `has_next`. Dates come from the FCNA calendar in `utils/ramadan_dates.py`.
 
 ### Get Qibla Direction
 **POST** `/api/qibla`

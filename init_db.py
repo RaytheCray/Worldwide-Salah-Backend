@@ -3,7 +3,7 @@
 # and every migration is idempotent.
 import os
 from utils.db import get_connection
-from utils.ramadan_dates import RAMADAN_DATES
+from utils.ramadan_dates import ramadan_rows
 
 SCHEMA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'schema.sql')
 
@@ -60,7 +60,7 @@ def init_db():
                     start_date = EXCLUDED.start_date,
                     end_date = EXCLUDED.end_date
                 """,
-                [(hijri, int(start[:4]), start, end) for hijri, start, end in RAMADAN_DATES],
+                [(hijri, start.year, start, end) for hijri, start, end in ramadan_rows()],
             )
         conn.commit()
     print('✅ Migrations applied')
