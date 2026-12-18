@@ -127,7 +127,7 @@ Notes:
 
 ### Other hosts
 - Build command: `pip install -r requirements.txt`
-- Start command: `python init_db.py && gunicorn app:app --bind 0.0.0.0:$PORT`
+- Start command: `python init_db.py && gunicorn app:app --bind 0.0.0.0:$PORT --timeout 120`
 - Set `DATABASE_URL` to your PostgreSQL connection string
 
 ## Environment Variables
