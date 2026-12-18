@@ -3,7 +3,7 @@
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 from datetime import datetime, timedelta
-from utils.db import execute_query
+from utils.db import execute_query, get_connection
 from utils.mosque_finder import find_nearby_mosques
 import math
 import requests
@@ -147,6 +147,112 @@ def cache_prayer_times(lat, lon, date_str, method, asr_method, times):
         print(f"💾 Prayer times cached for {date_str}")
     except Exception as e:
         print(f"⚠️ Failed to cache prayer times: {e}")
+
+ALADHAN_METHOD_CODES = {'ISNA': 2, 'MWL': 3, 'EGYPTIAN': 5, 'KARACHI': 1, 'MAKKAH': 4, 'TEHRAN': 7}
+
+def fetch_month_prayer_times(lat, lon, year, month, method='ISNA', asr_method='standard'):
+    """Prayer times for every day of a month from one Aladhan calendar request, keyed by YYYY-MM-DD"""
+    response = requests.get(
+        f'https://api.aladhan.com/v1/calendar/{year}/{month}',
+        params={
+            'latitude': lat,
+            'longitude': lon,
+            'method': ALADHAN_METHOD_CODES.get(method, 2),
+            'school': 1 if asr_method == 'hanafi' else 0,
+        },
+        timeout=15,
+    )
+    response.raise_for_status()
+    data = response.json()
+    if data.get('code') != 200:
+        raise Exception(f"Aladhan API error: {data.get('data', 'Unknown error')}")
+
+    month_times = {}
+    for day in data['data']:
+        timings = day['timings']
+        # Calendar timings carry the time zone, e.g. "05:40 (EST)"
+        clean = lambda name: timings[name].split(' ')[0]
+        date_str = datetime.strptime(day['date']['gregorian']['date'], '%d-%m-%Y').strftime('%Y-%m-%d')
+        month_times[date_str] = {
+            'fajr': clean('Fajr'),
+            'sunrise': clean('Sunrise'),
+            'dhuhr': clean('Dhuhr'),
+            'asr': clean('Asr'),
+            'maghrib': clean('Maghrib'),
+            'isha': clean('Isha'),
+        }
+    return month_times
+
+def get_prayer_times_for_range(lat, lon, start_date, end_date, method='ISNA', asr_method='standard'):
+    """
+    Prayer times for each day from start_date to end_date, keyed by YYYY-MM-DD.
+    Reads the cache in one query and fetches missing days a month at a time, so a
+    30-day range takes a few requests instead of ~90.
+    """
+    rlat, rlon = round(lat, 4), round(lon, 4)
+    times_by_date = {}
+
+    try:
+        rows = execute_query("""
+            SELECT prayer_date, fajr_time, sunrise_time, dhuhr_time, asr_time, maghrib_time, isha_time
+            FROM prayer_time_cache
+            WHERE ROUND(CAST(latitude AS numeric), 4) = %s
+              AND ROUND(CAST(longitude AS numeric), 4) = %s
+              AND prayer_date BETWEEN %s AND %s
+              AND calculation_method = %s
+              AND asr_method = %s
+        """, (rlat, rlon, start_date, end_date, method, asr_method))
+        hhmm = lambda t: t.strftime('%H:%M') if t else '00:00'
+        for row in rows:
+            times_by_date[row['prayer_date'].strftime('%Y-%m-%d')] = {
+                'fajr': hhmm(row['fajr_time']),
+                'sunrise': hhmm(row['sunrise_time']),
+                'dhuhr': hhmm(row['dhuhr_time']),
+                'asr': hhmm(row['asr_time']),
+                'maghrib': hhmm(row['maghrib_time']),
+                'isha': hhmm(row['isha_time']),
+            }
+    except Exception as e:
+        print(f"⚠️ Cache lookup failed: {e}")
+
+    all_dates = []
+    current = start_date
+    while current <= end_date:
+        all_dates.append(current)
+        current += timedelta(days=1)
+
+    missing = [d for d in all_dates if d.strftime('%Y-%m-%d') not in times_by_date]
+    fetched = {}
+    for year, month in sorted({(d.year, d.month) for d in missing}):
+        fetched.update(fetch_month_prayer_times(lat, lon, year, month, method, asr_method))
+
+    new_rows = []
+    for d in missing:
+        date_str = d.strftime('%Y-%m-%d')
+        times = fetched[date_str]
+        times_by_date[date_str] = times
+        new_rows.append((rlat, rlon, method, asr_method, date_str,
+                         times['fajr'], times['sunrise'], times['dhuhr'],
+                         times['asr'], times['maghrib'], times['isha']))
+
+    if new_rows:
+        try:
+            with get_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.executemany("""
+                        INSERT INTO prayer_time_cache
+                        (latitude, longitude, calculation_method, asr_method, prayer_date,
+                         fajr_time, sunrise_time, dhuhr_time, asr_time, maghrib_time, isha_time)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        ON CONFLICT (latitude, longitude, calculation_method, asr_method, prayer_date)
+                        DO NOTHING
+                    """, new_rows)
+                conn.commit()
+            print(f"💾 Cached prayer times for {len(new_rows)} days")
+        except Exception as e:
+            print(f"⚠️ Failed to cache prayer times: {e}")
+
+    return times_by_date
 
 # ============= PRAYER TIMES ROUTE =============
 
@@ -297,23 +403,19 @@ def get_ramadan():
         end_date = ramadan_dates['end_date']
         year = start_date.year
         
-        # Calculate fasting times for each day (max 30 days)
+        # Islamic lunar months have at most 30 days
+        end_date = min(end_date, start_date + timedelta(days=29))
+        times_by_date = get_prayer_times_for_range(lat, lon, start_date, end_date, method, 'standard')
+
+        # Calculate fasting times for each day
         fasting_schedule = []
         current_date = start_date
         day_num = 1
-        max_days = 30  # Islamic lunar month is maximum 30 days
 
-        while current_date <= end_date and day_num <= max_days:  # ✅ Added max_days limit
+        while current_date <= end_date:
             date_str = current_date.strftime('%Y-%m-%d')
-            
-            # Get prayer times
-            cached = get_cached_prayer_times(lat, lon, date_str, method, 'standard')
-            if cached:
-                times = cached
-            else:
-                times = calculate_prayer_times_accurate(lat, lon, current_date, method, 'standard')
-                cache_prayer_times(lat, lon, date_str, method, 'standard', times)
-            
+            times = times_by_date[date_str]
+
             fasting_schedule.append({
                 'day': day_num,
                 'date': date_str,
