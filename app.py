@@ -262,25 +262,40 @@ def get_ramadan():
     try:
         lat = float(data.get('latitude'))
         lon = float(data.get('longitude'))
-        year = int(data.get('year'))
         method = data.get('method', 'ISNA')
-        
-        # Get Ramadan dates from database
-        query = """
-            SELECT start_date, end_date 
-            FROM ramadan_dates 
-            WHERE gregorian_year = %s
+
+        # Pick the Ramadan by Hijri year, by the Gregorian year it starts in (the first one,
+        # when a year has two, as 2030 does), or else the current/next one
+        if data.get('hijri_year') is not None:
+            where, params = 'hijri_year = %s', (int(data['hijri_year']),)
+            label = f"{int(data['hijri_year'])} AH"
+        elif data.get('year') is not None:
+            where, params = 'gregorian_year = %s', (int(data['year']),)
+            label = str(int(data['year']))
+        else:
+            where, params = 'end_date >= CURRENT_DATE', ()
+            label = 'the coming year'
+
+        query = f"""
+            SELECT hijri_year, start_date, end_date,
+                   EXISTS (SELECT 1 FROM ramadan_dates p WHERE p.hijri_year = r.hijri_year - 1) AS has_previous,
+                   EXISTS (SELECT 1 FROM ramadan_dates n WHERE n.hijri_year = r.hijri_year + 1) AS has_next
+            FROM ramadan_dates r
+            WHERE {where}
+            ORDER BY start_date
+            LIMIT 1
         """
-        ramadan_dates = execute_query(query, (year,), fetch_one=True)
-        
+        ramadan_dates = execute_query(query, params, fetch_one=True)
+
         if not ramadan_dates:
             return jsonify({
                 'success': False,
-                'error': f'Ramadan dates not found for {year}'
+                'error': f'Ramadan dates not found for {label}'
             }), 404
-        
+
         start_date = ramadan_dates['start_date']
         end_date = ramadan_dates['end_date']
+        year = start_date.year
         
         # Calculate fasting times for each day (max 30 days)
         fasting_schedule = []
@@ -316,6 +331,9 @@ def get_ramadan():
         return jsonify({
             'success': True,
             'year': year,
+            'hijri_year': ramadan_dates['hijri_year'],
+            'has_previous': ramadan_dates['has_previous'],
+            'has_next': ramadan_dates['has_next'],
             'start_date': start_date.strftime('%Y-%m-%d'),
             'end_date': end_date.strftime('%Y-%m-%d'),
             'fasting_schedule': fasting_schedule

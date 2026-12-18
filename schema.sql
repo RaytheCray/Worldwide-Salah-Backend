@@ -146,11 +146,7 @@ CREATE TRIGGER update_mosques_updated_at BEFORE UPDATE ON mosques
 CREATE TRIGGER update_mosque_prayer_times_updated_at BEFORE UPDATE ON mosque_prayer_times
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
--- Insert sample Ramadan dates
-INSERT INTO ramadan_dates (hijri_year, gregorian_year, start_date, end_date) VALUES
-(1446, 2025, '2025-02-28', '2025-03-29'),
-(1447, 2026, '2026-02-17', '2026-03-18'),
-(1448, 2027, '2027-02-06', '2027-03-07');
+-- Ramadan dates are filled in by init_db.py from utils/ramadan_dates.py
 
 -- Sample mosque data (New York area)
 INSERT INTO mosques (name, address, city, country, latitude, longitude, phone, verified) VALUES
