@@ -76,10 +76,14 @@ Request:
 {
   "latitude": 40.7128,
   "longitude": -74.0060,
-  "year": 2025,
+  "hijri_year": 1448,
   "method": "ISNA"
 }
 ```
+
+Pick the Ramadan with `hijri_year`, or with `year` (the first Ramadan that starts in that Gregorian year).
+With neither, the current or next Ramadan is returned. The response includes `hijri_year`, `has_previous`
+and `has_next`. Dates come from the FCNA calendar in `utils/ramadan_dates.py`.
 
 ### Get Qibla Direction
 **POST** `/api/qibla`
@@ -107,19 +111,19 @@ the `mosques` table. The same area is served from the database for 30 days befor
 
 ## Deployment
 
-### Render (recommended)
-This repo includes a `render.yaml` Blueprint that creates the API and a PostgreSQL database together.
+### Render + Neon (recommended)
+The API runs on Render's free web service and the database on Neon's free PostgreSQL, which doesn't expire
+(Render's free database is deleted after 30 days). `render.yaml` describes the web service.
 
-1. Sign in at https://render.com with GitHub
-2. **New → Blueprint**, then select this repository
-3. Click **Apply**. Render creates the database, installs dependencies, and starts the API
-4. On first start, `init_db.py` creates the tables from `schema.sql` (it skips this on later starts)
+1. Create a free project at https://neon.tech and copy its connection string (`postgresql://...?sslmode=require`)
+2. Sign in at https://render.com with GitHub, choose **New → Blueprint**, and select this repository
+3. Paste the Neon connection string as `DATABASE_URL` and your Google key as `GOOGLE_API_KEY`, then click **Apply**
+4. On first start, `init_db.py` creates the tables from `schema.sql` (it skips this on later starts), applies
+   migrations, and writes the Ramadan dates from `utils/ramadan_dates.py`
 5. Your API is live at `https://<service-name>.onrender.com/api/health`
 
 Notes:
 - The free web service sleeps after ~15 minutes of inactivity; the first request afterwards takes up to a minute
-- Render's free PostgreSQL database expires after 30 days. For a database that doesn't expire, create one on
-  Neon (https://neon.tech) and set the service's `DATABASE_URL` environment variable to its connection string
 
 ### Other hosts
 - Build command: `pip install -r requirements.txt`

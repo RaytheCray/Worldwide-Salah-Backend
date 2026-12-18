@@ -3,6 +3,7 @@
 # and every migration is idempotent.
 import os
 from utils.db import get_connection
+from utils.ramadan_dates import ramadan_rows
 
 SCHEMA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'schema.sql')
 
@@ -48,6 +49,19 @@ def init_db():
 
             for migration in MIGRATIONS:
                 cur.execute(migration)
+
+            # Keep the Ramadan dates in sync with utils/ramadan_dates.py
+            cur.executemany(
+                """
+                INSERT INTO ramadan_dates (hijri_year, gregorian_year, start_date, end_date)
+                VALUES (%s, %s, %s, %s)
+                ON CONFLICT (hijri_year) DO UPDATE SET
+                    gregorian_year = EXCLUDED.gregorian_year,
+                    start_date = EXCLUDED.start_date,
+                    end_date = EXCLUDED.end_date
+                """,
+                [(hijri, start.year, start, end) for hijri, start, end in ramadan_rows()],
+            )
         conn.commit()
     print('✅ Migrations applied')
 
